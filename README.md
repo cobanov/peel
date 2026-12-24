@@ -56,7 +56,7 @@ docker run -p 8080:8080 ghcr.io/cobanov/peel
 `1`, `2` and `3` put the photo, the atlas or the model on the large stage. `?` lists
 the other shortcuts.
 
-| | |
+| File | Format |
 | --- | --- |
 | Photos | Anything the browser can show: JPEG, PNG, WebP, AVIF |
 | Models | GLB, OBJ, FBX, and glTF with everything in one file |
