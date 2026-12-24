@@ -1,5 +1,6 @@
 import type { Vec } from "./core/geometry";
 import { tools } from "./tools";
+import { createWheelSense } from "./wheel";
 
 export interface Point extends Vec {
   /** Position inside the canvas in CSS pixels. `x`/`y` are in the pane's own units. */
@@ -22,6 +23,7 @@ export interface Scene {
   /** The texture at a point, for the right-click menu. */
   pick?(p: Point): string | undefined;
 }
+
 
 /** A canvas you can pan and zoom, by mouse, trackpad or touch. */
 export class Viewport {
@@ -221,16 +223,16 @@ export class Viewport {
     c.addEventListener("pointerup", (e) => release(e, false));
     c.addEventListener("pointercancel", (e) => release(e, true));
     c.addEventListener("dblclick", (e) => this.scene.double?.(this.point(e as PointerEvent)));
+    const isWheel = createWheelSense();
     c.addEventListener(
       "wheel",
       (e) => {
         e.preventDefault();
         const box = c.getBoundingClientRect();
-        const lines = e.deltaMode === 1;
-        // A mouse wheel moves in big vertical steps; a trackpad scrolls finely and pans instead.
-        const wheel = lines || (e.deltaX === 0 && Math.abs(e.deltaY) >= 100);
+        const wheel = isWheel(e);
         if (e.ctrlKey || e.metaKey || wheel) {
-          const d = lines ? e.deltaY * 30 : e.deltaY;
+          const way = Math.sign(e.deltaY);
+          const d = !wheel ? e.deltaY : e.deltaMode === 1 ? e.deltaY * 30 : way * Math.max(40, Math.abs(e.deltaY));
           const k = Math.exp(-d * (wheel ? 0.0016 : 0.01));
           this.zoomAt(e.clientX - box.left, e.clientY - box.top, k);
         } else {

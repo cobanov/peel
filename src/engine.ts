@@ -1,7 +1,8 @@
+import { fetchModel } from "./depth-model";
 import { store, type Rip } from "./doc";
 import { bitmaps, blobs } from "./files";
 import { toast } from "./ui";
-import type { FromWorker, MapName, ToWorker } from "./worker";
+import type { FromWorker, Looking, MapName, ToWorker } from "./worker";
 
 /** The rendered pixels of one texture. `full` is false while it is only a drag preview. */
 export interface Surface {
@@ -36,6 +37,37 @@ export const layerOf = (s: Surface, layer: Layer) => (layer === "color" ? s.canv
 export const surface = (id: string) => surfaces.get(id);
 export const onRender = (fn: (id: string) => void) => listeners.add(fn);
 
+/** The depth model is only fetched when a texture asks for it. */
+let model: "none" | "coming" | "here" | "failed" = "none";
+const wantsModel = (r: Rip) => r.relief.on && r.relief.from === "shapes";
+
+async function getModel(): Promise<void> {
+  model = "coming";
+  let shown = -1;
+  try {
+    const bytes = await fetchModel((share) => {
+      const percent = Math.floor(share * 20) * 5;
+      if (percent === shown) return;
+      shown = percent;
+      toast(`Getting the depth model, ${percent}% of 27 MB. Only needed once.`);
+    });
+    send({ type: "model", bytes }, [bytes]);
+    model = "here";
+  } catch (error) {
+    console.error("Depth model", error);
+    model = "failed";
+    toast("The depth model could not be downloaded. Depth comes from brightness instead.", true);
+  }
+  pump();
+}
+
+/** Another go after a failed download, when the person picks the option again. */
+export function retryModel(): void {
+  if (model !== "failed") return;
+  model = "none";
+  for (const r of store.doc.rips) if (wantsModel(r)) done.delete(r.id);
+}
+
 const keyOf = (r: Rip) => JSON.stringify([r.photo, r.shape, r.w, r.h, r.seam, r.relief.on && r.relief]);
 
 /** Renders whatever is out of date, one job at a time and the active texture first. */
@@ -46,10 +78,15 @@ function pump(): void {
   const order = [...store.doc.rips].sort(
     (a, b) => Number(store.selection.includes(b.id)) - Number(store.selection.includes(a.id)),
   );
+  let missing = false;
   for (const rip of order) {
     const bitmap = bitmaps.get(rip.photo);
     if (!bitmap) continue;
-    const key = keyOf(rip);
+    if (wantsModel(rip) && model === "none") void getModel();
+    // Until the model is here, brightness stands in for it.
+    const stopgap = wantsModel(rip) && model === "coming";
+    if (stopgap) missing = true;
+    const key = (stopgap ? "?" : "") + keyOf(rip);
     const last = done.get(rip.id);
     if (last === key) continue;
     if (preview && last === `~${key}`) continue;
@@ -76,6 +113,7 @@ function pump(): void {
       h: Math.max(4, Math.round(rip.h * k)),
       seam: rip.seam,
       relief: rip.relief,
+      full: k === 1,
     });
     return;
   }
@@ -84,6 +122,8 @@ function pump(): void {
     if (!store.live) timer = window.setTimeout(pump, rest);
     return;
   }
+  // An export waits for the real thing.
+  if (missing) return;
   const waiting = idle;
   idle = [];
   for (const fn of waiting) fn();
@@ -97,7 +137,11 @@ function paint(canvas: HTMLCanvasElement, bitmap: ImageBitmap): HTMLCanvasElemen
   return canvas;
 }
 
-worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+worker.onmessage = ({ data }: MessageEvent<FromWorker | Looking>) => {
+  if ("looking" in data) {
+    toast("Looking for shapes in the texture");
+    return;
+  }
   const job = running;
   running = null;
   if (job && data.bitmap) {
@@ -114,6 +158,7 @@ worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     } else s.maps = null;
     s.version++;
     s.full = !job.key.startsWith("~");
+    if (data.problem) toast(data.problem, true);
     done.set(data.id, job.key);
     document.documentElement.dataset.renderMs = data.ms.toFixed(0);
     for (const fn of listeners) fn(data.id);

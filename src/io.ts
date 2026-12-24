@@ -268,14 +268,24 @@ const wait = <T>(req: IDBRequest<T>) =>
     req.onerror = () => reject(req.error);
   });
 
+/** A private window in Safari neither stores a photo nor refuses it. It never answers, and then blocks the next visit. */
+const answer = <T>(work: Promise<T>, ms: number) =>
+  Promise.race([
+    work,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The storage does not answer")), ms)),
+  ]);
+
 /** Files the database already has. They never change, so each is written once. */
 let stored = new Set<string>();
 let timer = 0;
 let warned = false;
+/** Set while a save hangs. More of them would only queue up behind it. */
+let stuck = false;
 
 async function save(): Promise<void> {
   clearTimeout(timer);
   timer = 0;
+  if (stuck) return;
   try {
     const tx = (await database).transaction("session", "readwrite");
     const box = tx.objectStore("session");
@@ -288,9 +298,19 @@ async function save(): Promise<void> {
     for (const id of stored) if (!keep.has(id)) box.delete(id);
     // Without waiting for more requests, so it still goes through while the tab is closing.
     tx.commit();
-    await new Promise<void>((resolve, reject) => {
+    const written = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error);
+    });
+    await answer(written, 15_000).catch((error) => {
+      if (!tx.error) {
+        stuck = true;
+        void written.catch(() => {}).then(() => {
+          stuck = false;
+          autosave();
+        });
+      }
+      throw error;
     });
     stored = keep;
     warned = false;
@@ -332,7 +352,16 @@ export function claimSession(): Promise<boolean> {
   });
 }
 
-export async function restoreSession(): Promise<void> {
+/** Opens what was left last time. False when the storage does not answer, and then nothing may be saved over it. */
+export async function restoreSession(): Promise<boolean> {
+  const count = database.then((db) => wait(db.transaction("session").objectStore("session").count()));
+  try {
+    await answer(count, 5000);
+  } catch (error) {
+    console.warn("No storage", error);
+    toast("This browser window does not keep your work. Use File, Save project.", true);
+    return false;
+  }
   try {
     const box = (await database).transaction("session").objectStore("session");
     const [keys, values] = await Promise.all([wait(box.getAllKeys()), wait(box.getAll())]);
@@ -340,12 +369,13 @@ export async function restoreSession(): Promise<void> {
     const text = saved.get("doc");
     saved.delete("doc");
     stored = new Set(saved.keys());
-    if (typeof text !== "string") return;
+    if (typeof text !== "string") return true;
     const doc = JSON.parse(text) as Doc;
-    if (!doc.photos.length) return;
+    if (!doc.photos.length) return true;
     const lost = await adoptDoc(doc, (id) => saved.get(id));
     if (!lost.length) toast("Picked up where you left off");
   } catch (error) {
     console.warn("Could not restore the last session", error);
   }
+  return true;
 }

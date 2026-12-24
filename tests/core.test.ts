@@ -17,9 +17,10 @@ import { coverUv, type Cover, type CoveredMesh } from "../src/core/cover";
 import { buildMips, createTex, random, type Rgba, type Tex } from "../src/core/image";
 import { flattenLight } from "../src/core/light";
 import { pack } from "../src/core/pack";
-import { DEFAULT_RELIEF, reliefMaps, turnNormals, type Relief } from "../src/core/relief";
+import { DEFAULT_RELIEF, reliefMaps, resample, turnNormals, type Relief } from "../src/core/relief";
 import { DEFAULT_SEAM, renderRip, type Seam } from "../src/core/render";
 import { findSurfaces } from "../src/core/surfaces";
+import { createWheelSense } from "../src/wheel";
 
 const straight = (corners: Corners): Shape => ({ corners, edges: [[], [], [], []] });
 
@@ -355,6 +356,26 @@ describe("relief", () => {
     expect(at(normal, 40, 64)[1]).toBeLessThan(100);
   });
 
+  it("follows the shapes of a depth model over brightness, and drops the tilt it adds", () => {
+    // Even grey, so all the relief has to come from the model: a raised square on a slope.
+    const seen = { w: 48, h: 48, data: new Float32Array(48 * 48) };
+    for (let y = 0; y < 48; y++) {
+      for (let x = 0; x < 48; x++) seen.data[y * 48 + x] = x * 0.02 + (x >= 20 && x < 28 && y >= 20 && y < 28 ? 1 : 0);
+    }
+    const { height, normal } = reliefMaps(grey(() => 120), { ...relief, from: "shapes" }, { x: false, y: false }, seen);
+    expect(at(height, 48, 48)[0]).toBeGreaterThan(at(height, 48, 16)[0] + 60);
+    expect(at(normal, 39, 48)[0]).toBeLessThan(110);
+    expect(at(normal, 56, 48)[0]).toBeGreaterThan(145);
+    expect(Math.abs(at(height, 24, 16)[0] - at(height, 72, 16)[0])).toBeLessThan(20);
+  });
+
+  it("cuts a box out of a depth picture at another size", () => {
+    const seen = { w: 4, h: 2, data: Float32Array.from([0, 1, 2, 3, 10, 11, 12, 13]) };
+    expect([...resample(seen, { x: 0, y: 0, w: 4, h: 2 }, 4, 2).data]).toEqual([...seen.data]);
+    expect([...resample(seen, { x: 1, y: 0, w: 2, h: 1 }, 2, 1).data]).toEqual([1, 2]);
+    expect(resample(seen, { x: 0, y: 0, w: 4, h: 2 }, 1, 1).data[0]).toBeCloseTo(6.5);
+  });
+
   it("swaps in and out when the dark parts stick out", () => {
     const { normal } = reliefMaps(disc(40, 50), { ...relief, dark: true }, around);
     expect(at(normal, 26, 50)[0]).toBeGreaterThan(155);
@@ -469,5 +490,26 @@ describe("covering a model", () => {
   it("leaves bare surfaces with their own coordinates", () => {
     expect(coverUv(mesh(fromBottom), () => undefined, never)).toEqual(fromBottom);
     expect(corners(coverUv(mesh(fromBottom), () => undefined, () => true))).toEqual(upright);
+  });
+});
+
+describe("wheel", () => {
+  const turn = (deltas: number[], { gap = 16, deltaX = 0, deltaMode = 0 } = {}) => {
+    const isWheel = createWheelSense();
+    return deltas.map((deltaY, i) => isWheel({ deltaY, deltaX, deltaMode, timeStamp: 1000 + i * gap }));
+  };
+
+  it("knows a mouse wheel from a trackpad", () => {
+    // Windows and Linux, macOS slow and fast, and Firefox counting lines.
+    for (const y of [100, -120, 4.000244140625, -3.9996337890625, -147.9998779296875, 40]) expect(turn([y])).toEqual([true]);
+    expect(turn([3], { deltaMode: 1 })).toEqual([true]);
+    for (const y of [1, -7, 0]) expect(turn([y])).toEqual([false]);
+    expect(turn([4], { deltaX: 2 })).toEqual([false]);
+  });
+
+  it("does not change its mind halfway through a movement", () => {
+    expect(turn([-2, -40, -130, -8])).toEqual([false, false, false, false]);
+    expect(turn([-3.9996337890625, -12, -80])).toEqual([true, true, true]);
+    expect(turn([-2, -120], { gap: 500 })).toEqual([false, true]);
   });
 });
