@@ -89,12 +89,12 @@ await check("opening a project asks before it replaces your work", async () => {
 });
 
 await check("closing right after a change keeps it", async () => {
-  const { page, cut, count, rest } = await start();
+  const { page, p, drag, listed, rest } = await start();
   await rest(1000);
-  await cut([341, 634], [580, 776]);
+  await page.keyboard.press("m");
+  await drag(await p(341, 634), await p(580, 776));
   await page.reload();
-  await rest(1500);
-  assert.equal(await count(), 1);
+  await listed(1);
 });
 
 await check("a photo added while the last session loads is kept, and so is the session", async () => {
@@ -121,14 +121,14 @@ await check("a photo added while the last session loads is kept, and so is the s
 });
 
 await check("one unreadable photo does not take the others with it", async () => {
-  const { page, cut, count, menu, rest, toast } = await start();
+  const { page, cut, listed, menu, rest, toast } = await start();
   await cut([341, 634], [580, 776]);
   await menu("File", "brick wall");
   await rest(1500);
   await saved(page, { photo: 1 });
   await page.reload();
   assert.match(await toast(), /sample-wall\.jpg could not be opened/);
-  assert.equal(await count(), 1);
+  await listed(1);
 });
 
 await check("a failed autosave says so", async () => {
@@ -156,8 +156,8 @@ await check("a second tab does not overwrite the first", async () => {
   assert.equal((await saved(page)).rips, 1);
   // Reloading the first tab must not mistake its own old page for another tab.
   await first.page.reload();
-  await first.rest(1500);
-  assert.match(await first.page.locator("#toast").textContent(), /left off/);
+  await first.listed(1);
+  assert.match(await first.toast(), /left off/);
 });
 
 /** A model file for the upload dialog. */

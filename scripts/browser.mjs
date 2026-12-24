@@ -36,7 +36,8 @@ export async function finish() {
 
 /** What a person does on a page. */
 export function hands(page) {
-  const rest = (ms = 500) => page.waitForTimeout(ms);
+  // Shared CI machines draw without a graphics card and are several times slower.
+  const rest = (ms = 500) => page.waitForTimeout(process.env.CI ? ms * 3 : ms);
   const menu = async (top, item) => {
     await page.getByRole("menuitem", { name: top, exact: true }).click();
     await page.locator(".menu button", { hasText: item }).first().click();
@@ -61,6 +62,9 @@ export function hands(page) {
     /** The row of a texture in the list on the right. */
     row: (name) => page.locator("#textures [role=option]", { hasText: name }),
     count: () => page.locator("#textures [role=option]").count(),
+    /** Waits until the list has this many textures, however slow the machine. */
+    listed: (n) =>
+      page.waitForFunction((n) => document.querySelectorAll("#textures [role=option]").length === n, n, { timeout: 20000 }),
     async sample(name) {
       await page.getByRole("button", { name }).click();
       await page.locator(".welcome").waitFor({ state: "hidden" });
@@ -75,7 +79,7 @@ export function hands(page) {
       await chooser.setFiles(file);
       await rest(900);
     },
-    toast: () => page.locator("#toast.on").textContent({ timeout: 4000 }),
+    toast: () => page.locator("#toast.on").textContent({ timeout: 20000 }),
   };
 }
 

@@ -8,7 +8,7 @@ import { finish, gltf, hands, open } from "./browser.mjs";
 const out = process.argv[2] ?? "tmp-shots";
 mkdirSync(out, { recursive: true });
 const page = await open();
-const { rest, drag, at, row, count, save } = hands(page);
+const { rest, drag, at, row, count, listed, save } = hands(page);
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
 const rename = async (name) => {
   await page.locator("#textures [aria-selected=true] .label").dblclick();
@@ -63,7 +63,7 @@ await page.evaluate(async () => {
   dt.items.add(new File([blob], "facade.jpg", { type: "image/jpeg" }));
   window.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
 });
-await page.waitForTimeout(1200);
+await rest(1200);
 const both = { w: 2400 + 80 + 1800, h: 2400 };
 const f = (x, y) => at(both, 2480 + x * 2, y * 2);
 for (const c of [[341, 636], [578, 632], [588, 775], [334, 777]]) await page.mouse.click(...(await f(...c)));
@@ -123,10 +123,10 @@ await page.keyboard.press("ControlOrMeta+z");
 assert.equal(await count(), 4);
 const project = await save("File", "Save project");
 assert.ok(unzipSync(project.data)["project.json"]);
-await page.waitForTimeout(1200);
+await rest(1200);
 await page.reload();
-await page.waitForTimeout(2000);
-assert.equal(await count(), 4);
+await listed(4);
+await rest();
 await shot("08-restored");
 
 await page.keyboard.press("1");
