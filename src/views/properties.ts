@@ -1,3 +1,4 @@
+import type { Relief } from "../core/relief";
 import type { Axis, Seam, SeamMode } from "../core/render";
 import { store } from "../doc";
 import { layout } from "../layout";
@@ -15,6 +16,11 @@ const HINTS: Record<SeamMode, string> = {
 export function createProperties(host: HTMLElement): void {
   const seam = <K extends keyof Seam>(key: K, value: Seam[K], live = false) => {
     for (const r of store.selected) r.seam[key] = value;
+    if (live) store.touch();
+    else store.commit();
+  };
+  const relief = <K extends keyof Relief>(key: K, value: Relief[K], live = false) => {
+    for (const r of store.selected) r.relief[key] = value;
     if (live) store.touch();
     else store.commit();
   };
@@ -78,6 +84,33 @@ export function createProperties(host: HTMLElement): void {
     range("Rotate", "Turns patches at random. Leave at 0 for bricks and planks", "rotate"),
   ];
 
+  const reliefOf = <K extends keyof Relief>(key: K): Relief[K] =>
+    (store.active as NonNullable<typeof store.active>).relief[key];
+  const amount = (label: string, title: string, key: "depth" | "detail" | "rough" | "vary" | "cavity") =>
+    slider(label, title, () => reliefOf(key), (v, live) => relief(key, v, live));
+  const raised = toggle(
+    "Give it depth",
+    "Makes normal, roughness, occlusion and height maps, so light catches the surface",
+    () => reliefOf("on"),
+    (v) => relief("on", v),
+  );
+  const bumps: Control[] = [
+    choice<"light" | "dark">(
+      "What sticks out",
+      [
+        ["light", "Light parts"],
+        ["dark", "Dark parts"],
+      ],
+      () => (reliefOf("dark") ? "dark" : "light"),
+      (v) => relief("dark", v === "dark"),
+    ),
+    amount("Depth", "How far the surface goes in and out", "depth"),
+    amount("Fine detail", "From only the big shapes to every grain", "detail"),
+    amount("Roughness", "From polished to matt", "rough"),
+    amount("Wear", "How much smoother the parts that stick out are", "vary"),
+    amount("Shaded gaps", "How much light the gaps lose", "cavity"),
+  ];
+
   const size = (key: "w" | "h", v: number) => {
     for (const r of store.selected) {
       r[key] = v;
@@ -102,11 +135,13 @@ export function createProperties(host: HTMLElement): void {
 
   const stitchBox = h("div", { class: "group" }, ...stitch.map((c) => c.el));
   const stampBox = h("div", { class: "group" }, ...stamp.map((c) => c.el));
+  const bumpsBox = h("div", { class: "group" }, ...bumps.map((c) => c.el));
   const shared = h("div", { class: "group" }, seed.el, match.el, axis.el);
   const form = h(
     "div",
     { class: "form" },
     h("section", {}, h("h2", {}, "Seams"), mode.el, hint, stitchBox, stampBox, shared),
+    h("section", {}, h("h2", {}, "Relief"), raised.el, bumpsBox),
     h("section", {}, h("h2", {}, "Light"), flatten.el),
     h(
       "section",
@@ -115,12 +150,12 @@ export function createProperties(host: HTMLElement): void {
       h("div", { class: "size" }, width.el, h("span", {}, "×"), height.el, h("span", {}, "px"), auto.el),
     ),
   );
-  const empty = h("p", { class: "quiet" }, "Select a texture to change its seams, light and size.");
+  const empty = h("p", { class: "quiet" }, "Select a texture to change its seams, relief, light and size.");
   host.append(h("div", { class: "body" }, form, empty));
   const title = h("span", {});
   layout.dressDock("properties", title);
 
-  const all = [mode, axis, seed, match, flatten, width, height, auto, ...stitch, ...stamp];
+  const all = [mode, axis, seed, match, flatten, width, height, auto, raised, ...stitch, ...stamp, ...bumps];
   const sync = () => {
     const r = store.active;
     form.hidden = !r;
@@ -131,6 +166,7 @@ export function createProperties(host: HTMLElement): void {
     stitchBox.hidden = r.seam.mode !== "stitch";
     stampBox.hidden = r.seam.mode !== "stamp";
     shared.hidden = r.seam.mode === "off";
+    bumpsBox.hidden = !r.relief.on;
     hint.textContent = HINTS[r.seam.mode];
     for (const c of all) c.sync();
   };

@@ -742,6 +742,10 @@ small {
   padding: 0 6px;
 }
 
+#preview .maps {
+  padding: 6px 8px;
+}
+
 .form {
   display: grid;
 }

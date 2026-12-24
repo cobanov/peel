@@ -1,5 +1,6 @@
 import type { Shape, Vec } from "./core/geometry";
 import { naturalSize } from "./core/geometry";
+import { DEFAULT_RELIEF, type Relief } from "./core/relief";
 import { DEFAULT_SEAM, type Seam } from "./core/render";
 
 export interface Photo {
@@ -29,6 +30,7 @@ export interface Rip {
   h: number;
   auto: boolean;
   seam: Seam;
+  relief: Relief;
   place: Place;
 }
 
@@ -252,6 +254,7 @@ class Store {
       h: 64,
       auto: true,
       seam: { ...DEFAULT_SEAM },
+      relief: { ...DEFAULT_RELIEF },
       place: { ...this.freeSpot(), nx: 1, ny: 1, rot: 0 },
     };
     this.fitSize(rip);

@@ -1,6 +1,7 @@
 // Situations that used to lose work, hang the app or write broken files:
 //   pnpm build && node scripts/safety.mjs
 import assert from "node:assert/strict";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { browser, finish, gltf, hands, open, problems } from "./browser.mjs";
 
 const facade = { w: 1800, h: 2400 };
@@ -86,6 +87,58 @@ await check("opening a project asks before it replaces your work", async () => {
   await page.locator("dialog").getByRole("button", { name: "Open project" }).click();
   await rest(900);
   assert.equal(await count(), 1);
+});
+
+const pngSize = (data) => {
+  const view = new DataView(data.buffer, data.byteOffset);
+  return [view.getUint32(16), view.getUint32(20)];
+};
+
+await check("relief reaches every export", async () => {
+  const { page, cut, save, rest } = await start();
+  await cut([341, 634], [580, 776]);
+  await cut([100, 650], [250, 780]);
+  await page.getByText("Give it depth").click();
+  await rest();
+  const maps = (name) => ["ao", "height", "normal", "roughness"].map((m) => `${name}_${m}.png`);
+  const one = await save("File", "Export selected textures");
+  assert.equal(one.name, "texture-2.zip");
+  const files = unzipSync(one.data);
+  assert.deepEqual(Object.keys(files).sort(), ["texture-2.png", ...maps("texture-2")].sort());
+  for (const f of Object.values(files)) assert.deepEqual(pngSize(f), pngSize(files["texture-2.png"]));
+
+  const atlas = unzipSync((await save("File", "Export atlas")).data);
+  assert.deepEqual(Object.keys(atlas).sort(), ["atlas.json", "atlas.png", ...maps("atlas")].sort());
+  assert.deepEqual(pngSize(atlas["atlas_normal.png"]), pngSize(atlas["atlas.png"]));
+
+  const m = await page.locator("#model .stage").boundingBox();
+  await page.locator("#textures [role=option]", { hasText: "texture 2" }).dragTo(page.locator("#model .stage"), {
+    targetPosition: { x: m.width * 0.66, y: m.height * 0.6 },
+  });
+  await rest();
+  const { materials, textures } = gltf((await save("File", "Export model")).data);
+  const painted = materials.find((x) => x.name === "texture 2");
+  assert.ok(painted.normalTexture);
+  const { metallicRoughnessTexture: rough } = painted.pbrMetallicRoughness;
+  // Occlusion and roughness share one picture, so the file carries three and not four.
+  assert.equal(textures[rough.index].source, textures[painted.occlusionTexture.index].source);
+});
+
+await check("a project from before relief opens the way it was left", async () => {
+  const { page, cut, save, upload, listed } = await start();
+  await cut([341, 634], [580, 776]);
+  const files = unzipSync((await save("File", "Save project")).data);
+  const project = JSON.parse(strFromU8(files["project.json"]));
+  for (const r of project.doc.rips) delete r.relief;
+  files["project.json"] = strToU8(JSON.stringify(project));
+  await page.locator("#textures [role=option]").click();
+  await page.keyboard.press("Delete");
+  await upload("Open project", { name: "old.peel", mimeType: "application/zip", buffer: Buffer.from(zipSync(files)) });
+  await page.locator("dialog").getByRole("button", { name: "Open project" }).click();
+  await listed(1);
+  await page.locator("#textures [role=option]").click();
+  assert.equal(await page.getByLabel("Give it depth").isChecked(), false);
+  assert.equal((await save("File", "Export selected textures")).name, "texture-1.png");
 });
 
 await check("closing right after a change keeps it", async () => {

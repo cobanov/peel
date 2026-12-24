@@ -1,11 +1,13 @@
 import { store, type Rip } from "./doc";
 import { bitmaps, blobs } from "./files";
 import { toast } from "./ui";
-import type { FromWorker, ToWorker } from "./worker";
+import type { FromWorker, MapName, ToWorker } from "./worker";
 
 /** The rendered pixels of one texture. `full` is false while it is only a drag preview. */
 export interface Surface {
   canvas: HTMLCanvasElement;
+  /** Normal, roughness, occlusion and height, for textures with relief. */
+  maps: Record<MapName, HTMLCanvasElement> | null;
   version: number;
   full: boolean;
 }
@@ -28,10 +30,13 @@ let idle: (() => void)[] = [];
 let movedAt = -Infinity;
 let timer = 0;
 
+export type Layer = "color" | MapName;
+export const layerOf = (s: Surface, layer: Layer) => (layer === "color" ? s.canvas : s.maps?.[layer]);
+
 export const surface = (id: string) => surfaces.get(id);
 export const onRender = (fn: (id: string) => void) => listeners.add(fn);
 
-const keyOf = (r: Rip) => JSON.stringify([r.photo, r.shape, r.w, r.h, r.seam]);
+const keyOf = (r: Rip) => JSON.stringify([r.photo, r.shape, r.w, r.h, r.seam, r.relief.on && r.relief]);
 
 /** Renders whatever is out of date, one job at a time and the active texture first. */
 function pump(): void {
@@ -70,6 +75,7 @@ function pump(): void {
       w: Math.max(4, Math.round(rip.w * k)),
       h: Math.max(4, Math.round(rip.h * k)),
       seam: rip.seam,
+      relief: rip.relief,
     });
     return;
   }
@@ -83,19 +89,29 @@ function pump(): void {
   for (const fn of waiting) fn();
 }
 
+function paint(canvas: HTMLCanvasElement, bitmap: ImageBitmap): HTMLCanvasElement {
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return canvas;
+}
+
 worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
   const job = running;
   running = null;
   if (job && data.bitmap) {
     let s = surfaces.get(data.id);
     if (!s) {
-      s = { canvas: document.createElement("canvas"), version: 0, full: false };
+      s = { canvas: document.createElement("canvas"), maps: null, version: 0, full: false };
       surfaces.set(data.id, s);
     }
-    s.canvas.width = data.bitmap.width;
-    s.canvas.height = data.bitmap.height;
-    s.canvas.getContext("2d")?.drawImage(data.bitmap, 0, 0);
-    data.bitmap.close();
+    paint(s.canvas, data.bitmap);
+    if (data.maps) {
+      const canvas = () => document.createElement("canvas");
+      s.maps ??= { normal: canvas(), orm: canvas(), height: canvas() };
+      for (const name of ["normal", "orm", "height"] as const) paint(s.maps[name], data.maps[name]);
+    } else s.maps = null;
     s.version++;
     s.full = !job.key.startsWith("~");
     done.set(data.id, job.key);

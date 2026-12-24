@@ -1,6 +1,6 @@
 import "@fontsource-variable/archivo/wdth.css";
 import "./style.css";
-import { Download, FolderOpen, ImageMinus, ImagePlus, LayoutGrid, Magnet, RotateCw, Scan } from "lucide";
+import { Download, FolderOpen, ImageMinus, ImagePlus, LayoutGrid, Magnet, RotateCw, Scan, Sun } from "lucide";
 import { store, type ModelKind } from "./doc";
 import { settled } from "./engine";
 import {
@@ -66,6 +66,7 @@ const openSaved = async () => openFiles(await pick(".peel"));
 const save = () => attempt(async () => download(await packProject(), "project.peel"));
 const exportSelected = () => attempt(() => exportTextures(store.selection));
 const exportAll = () => attempt(() => exportTextures(store.doc.rips.map((r) => r.id)));
+const turnLight = () => views.model?.turnLight();
 const exportSheet = () => attempt(exportAtlas);
 const exportModel = () =>
   attempt(async () => {
@@ -205,6 +206,7 @@ const menus: [string, () => Item[]][] = [
         checked: layout.main === v,
       })),
       "-" as const,
+      { label: "Turn the light on the model", keys: "L", run: turnLight },
       { label: "Snap to grid", keys: "S", run: toggleSnap, checked: store.doc.settings.snap },
     ],
   ],
@@ -298,6 +300,7 @@ layout.dressView(
   "model",
   h("div", { class: "heading" }, h("h2", {}, "3D"), shape),
   iconButton(FolderOpen, "Open a model", openModel),
+  iconButton(Sun, "Turn the light (L)", turnLight),
   iconButton(Scan, "Fit the model to view", () => views.model?.frame()),
   iconButton(Download, "Export model", exportModel),
 );
@@ -393,6 +396,7 @@ const keys: [string, [string, string][]][] = [
       ["Drag from the list", "Drop a texture on a surface"],
       ["Shift+click", "Pick up the texture that is there"],
       ["Alt+click", "Take the texture off"],
+      ["L", "Turn the light"],
     ],
   ],
   [
@@ -449,6 +453,7 @@ window.addEventListener("keydown", (e) => {
   else if (k === "r") run(() => atlas.rotate());
   else if (k === "p") run(() => atlas.pack());
   else if (k === "s") run(toggleSnap);
+  else if (k === "l") run(turnLight);
   else if (k === "f") run(fitView);
   else if (k === "+" || k === "=") run(() => zoomBy(1.4));
   else if (k === "-") run(() => zoomBy(1 / 1.4));

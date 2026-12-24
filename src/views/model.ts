@@ -4,7 +4,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { coverUv, type CoveredMesh } from "../core/cover";
 import { findSurfaces } from "../core/surfaces";
 import { store, type Finish, type Fit, type ModelKind } from "../doc";
-import { onRender, surface } from "../engine";
+import { onRender, surface, type Surface } from "../engine";
 import { blobs } from "../files";
 import { tools } from "../tools";
 import { toast } from "../ui";
@@ -35,6 +35,7 @@ export class ModelView {
   private parts: Part[] = [];
   private materials = new Map<string, THREE.MeshStandardMaterial>();
   private glow: THREE.Mesh;
+  private sun = new THREE.DirectionalLight("#fff4e2", 2.2);
   private loaded = "";
   private applied = "";
   private queued = false;
@@ -50,9 +51,10 @@ export class ModelView {
 
     const env = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = env.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.75;
-    const sun = new THREE.DirectionalLight("#fff4e2", 1.7);
-    sun.position.set(5, 8, 6);
+    this.scene.environmentIntensity = 0.6;
+    // High up, so it brushes past the walls and shows what sticks out of them.
+    const sun = this.sun;
+    sun.position.set(4, 8, 5);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0005;
@@ -268,7 +270,7 @@ export class ModelView {
       this.parts.forEach((_, i) => this.cover(i));
       for (const [id, m] of this.materials) {
         if (store.rip(id)) continue;
-        m.map?.dispose();
+        for (const t of [m.map, m.normalMap, m.roughnessMap]) t?.dispose();
         m.dispose();
         this.materials.delete(id);
       }
@@ -310,6 +312,7 @@ export class ModelView {
     object.traverse((o) => {
       if (o instanceof THREE.Mesh) meshes.push(o);
     });
+    const turned = new Set<THREE.Material>();
     this.parts = meshes.map((mesh) => {
       const flat = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
       if (!flat.getAttribute("normal")) flat.computeVertexNormals();
@@ -326,6 +329,14 @@ export class ModelView {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       const originals = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (flat.getAttribute("tangent")) {
+        // They belong to the old texture coordinates. Without them, viewers work out new ones.
+        flat.deleteAttribute("tangent");
+        for (const m of originals) {
+          if (m instanceof THREE.MeshStandardMaterial && !turned.has(m)) m.normalScale.y *= -1;
+          turned.add(m);
+        }
+      }
       const usedBy = new Int32Array(pos.count / 3);
       if (originals.length > 1) {
         for (const g of flat.groups) usedBy.fill(g.materialIndex ?? 0, g.start / 3, (g.start + g.count) / 3);
@@ -362,6 +373,12 @@ export class ModelView {
     this.redraw();
   }
 
+  /** Walks the sun around the model, an eighth of a circle at a time. */
+  turnLight(): void {
+    this.sun.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4);
+    this.redraw();
+  }
+
   zoom(k: number): void {
     this.turned = true;
     this.camera.position.sub(this.controls.target).divideScalar(k).add(this.controls.target);
@@ -369,17 +386,42 @@ export class ModelView {
     this.redraw();
   }
 
+  /** Points a material at the latest pixels of its texture and of its maps. */
+  private dress(m: THREE.MeshStandardMaterial, s: Surface): void {
+    const picture = (canvas: HTMLCanvasElement, old: THREE.Texture | null) => {
+      const t = old ?? new THREE.CanvasTexture(canvas);
+      // The canvas changes size between previews and full renders, which needs a fresh upload.
+      t.dispose();
+      t.image = canvas;
+      t.flipY = false;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      t.needsUpdate = true;
+      return t;
+    };
+    m.map = picture(s.canvas, m.map);
+    m.map.colorSpace = THREE.SRGBColorSpace;
+    if (Boolean(s.maps) !== Boolean(m.normalMap)) m.needsUpdate = true;
+    if (s.maps) {
+      m.normalMap = picture(s.maps.normal, m.normalMap);
+      // One picture for all three, which is how glTF stores them.
+      m.aoMap = m.roughnessMap = m.metalnessMap = picture(s.maps.orm, m.roughnessMap);
+    } else {
+      m.normalMap?.dispose();
+      m.roughnessMap?.dispose();
+      m.normalMap = m.aoMap = m.roughnessMap = m.metalnessMap = null;
+    }
+    m.roughness = s.maps ? 1 : 0.92;
+    m.metalness = s.maps ? 1 : 0;
+  }
+
   private material(id: string): THREE.MeshStandardMaterial {
     let m = this.materials.get(id);
     if (!m) {
-      const canvas = surface(id)?.canvas ?? document.createElement("canvas");
-      const map = new THREE.CanvasTexture(canvas);
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.flipY = false;
-      map.wrapS = THREE.RepeatWrapping;
-      map.wrapT = THREE.RepeatWrapping;
-      map.anisotropy = 8;
-      m = new THREE.MeshStandardMaterial({ map, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+      m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide });
+      // Coordinates count from the top, so up in the normal map is down for three.js.
+      m.normalScale.set(1, -1);
+      this.dress(m, surface(id) ?? { canvas: document.createElement("canvas"), maps: null, version: 0, full: false });
       this.materials.set(id, m);
     }
     m.name = store.rip(id)?.name ?? "texture";
@@ -388,12 +430,9 @@ export class ModelView {
 
   private refreshTexture(id: string): void {
     const m = this.materials.get(id);
-    const canvas = surface(id)?.canvas;
-    if (!m?.map || !canvas) return;
-    // The canvas changes size between previews and full renders, which needs a fresh upload.
-    m.map.dispose();
-    m.map.image = canvas;
-    m.map.needsUpdate = true;
+    const s = surface(id);
+    if (!m || !s) return;
+    this.dress(m, s);
     this.redraw();
   }
 
