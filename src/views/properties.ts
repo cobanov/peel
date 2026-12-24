@@ -1,0 +1,139 @@
+import type { Axis, Seam, SeamMode } from "../core/render";
+import { store } from "../doc";
+import { layout } from "../layout";
+import { choice, h, number, slider, toggle, type Control } from "../ui";
+
+type Numeric = "match" | "flatten" | "width" | "softness" | "follow" | "radius" | "noise" | "density" | "hardness" | "scatter" | "rotate";
+
+const HINTS: Record<SeamMode, string> = {
+  off: "The texture is used as cut, borders and all.",
+  stitch: "Joins opposite sides where they differ least. Best for bricks, planks and tiles.",
+  stamp: "Covers the border with matching patches. Best for plaster, rust, soil and grass.",
+};
+
+/** Settings of the selected texture. Changes apply to everything selected. */
+export function createProperties(host: HTMLElement): void {
+  const seam = <K extends keyof Seam>(key: K, value: Seam[K], live = false) => {
+    for (const r of store.selected) r.seam[key] = value;
+    if (live) store.touch();
+    else store.commit();
+  };
+  const get = <K extends keyof Seam>(key: K): Seam[K] => (store.active as NonNullable<typeof store.active>).seam[key];
+  const range = (label: string, title: string, key: Numeric) =>
+    slider(label, title, () => get(key), (v, live) => seam(key, v, live));
+
+  const mode = choice<SeamMode>(
+    "Seams",
+    [
+      ["off", "Off"],
+      ["stitch", "Stitch"],
+      ["stamp", "Stamp"],
+    ],
+    () => get("mode"),
+    (v) => seam("mode", v),
+  );
+  const hint = h("p", { class: "quiet" });
+  const axis = choice<Axis>(
+    "Direction",
+    [
+      ["xy", "Both ways"],
+      ["x", "Across"],
+      ["y", "Down"],
+    ],
+    () => get("axis"),
+    (v) => seam("axis", v),
+  );
+  const seed = slider("Variation", "Tries a different result", () => get("seed"), (v, live) => seam("seed", v, live), {
+    min: 1,
+    max: 40,
+    step: 1,
+    show: (v) => `${v}`,
+  });
+  const match = range("Match colour", "Removes the colour difference between opposite sides", "match");
+  const flatten = range("Even out light", "Removes broad shadows and highlights", "flatten");
+
+  const stitch: Control[] = [
+    range("Overlap", "How much of the texture is spent on the join", "width"),
+    range("Softness", "From a hard cut to a wide fade", "softness"),
+    range("Follow detail", "Lets the cut wander around bricks and cracks instead of running straight", "follow"),
+    toggle(
+      "Line up the pattern",
+      "Finds where the pattern really repeats and levels it, so rows of brick or planks meet at the border",
+      () => get("align"),
+      (v) => seam("align", v),
+    ),
+    toggle(
+      "Use photo around the cut",
+      "Takes the overlap from outside the outline, so the repeat stays exactly as wide as you drew it",
+      () => get("outside"),
+      (v) => seam("outside", v),
+    ),
+  ];
+  const stamp: Control[] = [
+    range("Patch size", "Size of the copied patches", "radius"),
+    range("Ragged edge", "How uneven the patch outlines are", "noise"),
+    range("Density", "How many patches are used", "density"),
+    range("Hardness", "From feathered to sharp patch edges", "hardness"),
+    range("Scatter", "How far patches stray from the border", "scatter"),
+    range("Rotate", "Turns patches at random. Leave at 0 for bricks and planks", "rotate"),
+  ];
+
+  const size = (key: "w" | "h", v: number) => {
+    for (const r of store.selected) {
+      r[key] = v;
+      r.auto = false;
+    }
+    store.commit();
+  };
+  const width = number("Width in pixels", () => store.active?.w ?? 0, (v) => size("w", v), 2, 4096);
+  const height = number("Height in pixels", () => store.active?.h ?? 0, (v) => size("h", v), 2, 4096);
+  const auto = toggle(
+    "From photo",
+    "Works out the real proportions from the perspective and keeps the photo's detail",
+    () => store.active?.auto ?? true,
+    (v) => {
+      for (const r of store.selected) {
+        r.auto = v;
+        store.fitSize(r);
+      }
+      store.commit();
+    },
+  );
+
+  const stitchBox = h("div", { class: "group" }, ...stitch.map((c) => c.el));
+  const stampBox = h("div", { class: "group" }, ...stamp.map((c) => c.el));
+  const shared = h("div", { class: "group" }, seed.el, match.el, axis.el);
+  const form = h(
+    "div",
+    { class: "form" },
+    h("section", {}, h("h2", {}, "Seams"), mode.el, hint, stitchBox, stampBox, shared),
+    h("section", {}, h("h2", {}, "Light"), flatten.el),
+    h(
+      "section",
+      {},
+      h("h2", {}, "Size"),
+      h("div", { class: "size" }, width.el, h("span", {}, "×"), height.el, h("span", {}, "px"), auto.el),
+    ),
+  );
+  const empty = h("p", { class: "quiet" }, "Select a texture to change its seams, light and size.");
+  host.append(h("div", { class: "body" }, form, empty));
+  const title = h("span", {});
+  layout.dressDock("properties", title);
+
+  const all = [mode, axis, seed, match, flatten, width, height, auto, ...stitch, ...stamp];
+  const sync = () => {
+    const r = store.active;
+    form.hidden = !r;
+    empty.hidden = Boolean(r);
+    const more = store.selection.length - 1;
+    title.textContent = r ? `Properties: ${r.name}${more > 0 ? ` and ${more} more` : ""}` : "Properties";
+    if (!r) return;
+    stitchBox.hidden = r.seam.mode !== "stitch";
+    stampBox.hidden = r.seam.mode !== "stamp";
+    shared.hidden = r.seam.mode === "off";
+    hint.textContent = HINTS[r.seam.mode];
+    for (const c of all) c.sync();
+  };
+  store.on(sync);
+  sync();
+}

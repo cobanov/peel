@@ -1,0 +1,32 @@
+{
+  "name": "peel",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.28.0",
+  "license": "MIT",
+  "homepage": "https://peel.cobanov.dev",
+  "repository": "github:cobanov/peel",
+  "description": "Turn photos taken from any angle into flat, seamless textures and put them on 3D models. Runs in the browser.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:browser": "node scripts/e2e.mjs && node scripts/safety.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
+    "fflate": "^0.8.4",
+    "lucide": "^1.95.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

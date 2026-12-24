@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1c1c1c" />
+    <meta
+      name="description"
+      content="Turn photos taken from any angle into flat, seamless textures and put them on 3D models. Free, open source, runs in your browser."
+    />
+    <meta property="og:title" content="Peel" />
+    <meta property="og:description" content="Turn photos into flat, seamless textures and put them on 3D models." />
+    <meta property="og:image" content="https://peel.cobanov.dev/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <title>Peel: textures from photos</title>
+  </head>
+  <body>
+    <div id="menu"></div>
+    <div id="options" role="toolbar" aria-label="Options"></div>
+    <main id="main">
+      <div id="tools" role="toolbar" aria-label="Tools" aria-orientation="vertical"></div>
+      <section id="photo" class="panel view" aria-label="Photo"><div class="stage"></div></section>
+      <section id="atlas" class="panel view" aria-label="Atlas"><div class="stage"></div></section>
+      <section id="model" class="panel view" aria-label="3D model"><div class="stage"></div></section>
+      <div id="split-side" class="split" role="separator" aria-orientation="vertical"></div>
+      <div id="split-rows" class="split" role="separator" aria-orientation="horizontal"></div>
+      <div id="split-dock" class="split" role="separator" aria-orientation="vertical"></div>
+      <aside id="dock">
+        <section id="textures" class="panel" aria-label="Textures"></section>
+        <section id="preview" class="panel" aria-label="Preview"></section>
+        <section id="properties" class="panel" aria-label="Properties"></section>
+      </aside>
+    </main>
+    <dialog id="help"></dialog>
+    <div id="toast" role="status"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

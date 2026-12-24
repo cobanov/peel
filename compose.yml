@@ -1,0 +1,6 @@
+services:
+  peel:
+    image: ghcr.io/cobanov/peel:latest
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
