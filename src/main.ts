@@ -510,7 +510,8 @@ void attempt(async () => {
 });
 
 const restored = restoreSession();
-void Promise.all([claimSession(), restored]).then(([mine]) => {
+void Promise.all([claimSession(), restored]).then(([mine, storage]) => {
+  if (!storage) return;
   if (!mine) {
     toast("Peel is open in another tab. This one does not keep your work; use File, Save project.", true);
     return;

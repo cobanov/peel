@@ -37,12 +37,13 @@ docker run -p 8080:8080 ghcr.io/cobanov/peel
 - **Seams that hold up.** *Stitch* finds where the pattern really repeats and joins the
   sides along the least visible cut. *Stamp* covers the border with matching patches.
 - **Depth from the photo.** Turn on *Relief* and the texture gets normal, roughness,
-  ambient occlusion and height maps, so bricks stand out and mortar sinks in.
+  ambient occlusion and height maps, so bricks stand out and mortar sinks in. For windows,
+  doors and carvings, a small depth model can find the shapes instead.
 - **An atlas as you go.** Everything you cut is packed, padded and ready to export.
 - **Straight onto the model.** Open a GLB, OBJ or FBX and click the surfaces. Bones,
   animation and the materials you did not touch stay as they were.
 - **Nothing is uploaded.** Peel is a folder of static files. There is no server side,
-  and photos never leave the browser.
+  and photos never leave the browser. The depth model runs there too.
 
 ## Use
 
@@ -51,8 +52,9 @@ docker run -p 8080:8080 ghcr.io/cobanov/peel
    shapes, click the four corners with **Cut by corners** (`C`).
 3. Pick **Stitch** for bricks, planks and tiles, or **Stamp** for plaster, rust and
    grass. The preview repeats the texture so a bad seam has nowhere to hide.
-4. For bumps that catch the light, turn on **Give it depth** under Relief. `L` turns the
-   light around the model so you can judge them.
+4. For bumps that catch the light, turn on **Give it depth** under Relief. *Brightness*
+   suits bricks, stone and grass; *Shapes (AI)* suits windows and doors. `L` turns the light
+   around the model so you can judge them.
 5. Choose **Paint model** (`G`) and click the surfaces to cover, or drag a texture
    from the list onto them. Later changes to the texture show up on the model.
 6. Export from the File menu.
@@ -63,7 +65,7 @@ the other shortcuts.
 | File | Format |
 | --- | --- |
 | Photos | Anything the browser can show: JPEG, PNG, WebP, AVIF |
-| Models | GLB, OBJ, FBX, and glTF with everything in one file |
+| Models | GLB (Draco and Meshopt too), OBJ, FBX, and glTF with everything in one file |
 | Textures | PNG, one by one or all at once, with `_normal`, `_roughness`, `_ao` and `_height` next to those with relief |
 | Atlas | PNG and a JSON file with every position, plus the same maps when relief is used |
 | Painted model | GLB with the textures and maps inside |
@@ -76,7 +78,7 @@ Work is also kept in the browser as you go, and is there again after a reload.
 There is nothing to configure: no database, no volume, no environment variables.
 Everybody's work stays in their own browser.
 
-**Docker.** The image is about 22 MB, for amd64 and arm64.
+**Docker.** About 15 MB to download, for amd64 and arm64.
 
 ```sh
 docker run -d --name peel -p 8080:8080 --restart unless-stopped ghcr.io/cobanov/peel
@@ -89,11 +91,14 @@ docker compose up -d
 docker compose pull && docker compose up -d   # upgrade
 ```
 
-**Any static host.** Unzip `peel-v1.1.0.zip` from the [latest release][latest] into a
+**Any static host.** Unzip `peel-v1.2.0.zip` from the [latest release][latest] into a
 folder that a web server can see. Paths are relative, so a subfolder works too.
 
 Put it behind HTTPS if more than one tab matters to you. Only one tab at a time keeps
 its work, and browsers offer the lock behind that check on HTTPS and localhost only.
+
+The one thing that comes from elsewhere is the depth model: 27 MB from Hugging Face, the
+first time somebody picks *Shapes (AI)*. Everything else works without a connection.
 
 peel.cobanov.dev counts visits. The code here and the Docker image do not.
 
@@ -128,18 +133,20 @@ and no DOM, running in a worker so the page stays responsive.
 `src/views` holds the panels, `src/tools.ts` the tools and `src/doc.ts` the document
 and its undo history. The core tests flatten a photo of a known wall and compare it
 with the original. The browser checks go from photo to exported model with a real mouse,
-then through thirteen situations that could lose work or write a broken file.
+then through sixteen situations that could lose work or write a broken file.
 
-Pushing a tag such as `v1.1.0` publishes the zip and the image.
+Pushing a tag such as `v1.2.0` publishes the zip and the image.
 
 ## Limits
 
 - Proportions assume an uncropped photo. For a cropped one, type the size in yourself.
-- Relief is read from brightness, not measured. Dark paint can look like a dent, so it
-  is off until you turn it on. Normal maps are OpenGL style (green up), as glTF wants.
+- Relief is a guess, not a measurement. Read from brightness, dark paint can look like a
+  dent, so it is off until you turn it on. Normal maps are OpenGL style (green up), as glTF wants.
 - Painted surfaces get new texture coordinates. The rest of the model keeps its own.
-- Draco-compressed GLB files do not open yet.
-- Only tested in Chrome so far. Reports from Safari and Firefox are welcome.
+- The depth model takes about 3 seconds per texture and sees shapes, not grain. On grass and
+  gravel, brightness does better.
+- A private window in Safari does not keep your work between visits. Save the project there.
+- Tested in Chrome, Firefox and Safari on a Mac, and in Safari on a simulated iPad.
 
 ## Thanks
 
@@ -147,6 +154,9 @@ The idea comes from [Puck's Texture Ripper](https://puszke.itch.io/pucks-texture
 which is worth buying. Peel shares no code or artwork with it. For a desktop take, see
 [DinoRip](https://github.com/maria-rcks/dinorip) and
 [Textract](https://github.com/simonsanchezart/textract).
+
+The depth model is [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+(Apache-2.0), run by [ONNX Runtime](https://onnxruntime.ai).
 
 The sample photos are CC0 from the WordPress Photo Directory:
 [brick wall](https://wordpress.org/photos/photo/871692d127/) and

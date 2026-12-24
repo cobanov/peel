@@ -3,6 +3,8 @@ import { clamp, type Rgba, type Tex } from "./image";
 /** How a flat photo is read as a surface with depth. */
 export interface Relief {
   on: boolean;
+  /** What the depth is read from: how light each part is, or the shapes a depth model sees. */
+  from: "light" | "shapes";
   /** Dark parts stick out instead of light ones, as with pale mortar around dark bricks. */
   dark: boolean;
   depth: number;
@@ -14,6 +16,7 @@ export interface Relief {
 
 export const DEFAULT_RELIEF: Relief = {
   on: false,
+  from: "light",
   dark: false,
   depth: 0.5,
   detail: 0.5,
@@ -26,6 +29,13 @@ export const DEFAULT_RELIEF: Relief = {
 export interface Wrap {
   x: boolean;
   y: boolean;
+}
+
+/** A small picture of what is near, with higher numbers nearer. It covers the whole texture. */
+export interface Depth {
+  w: number;
+  h: number;
+  data: Float32Array;
 }
 
 export interface Maps {
@@ -78,11 +88,41 @@ function soften(src: Float32Array, w: number, h: number, radius: number, wrap: W
   return turn(columns, h, w);
 }
 
+/** Cuts a box out of a depth picture and gives it another size. Reads between the pixels. */
+export function resample(src: Depth, box: { x: number; y: number; w: number; h: number }, w: number, h: number): Depth {
+  const data = new Float32Array(w * h);
+  const line = (n: number, start: number, length: number, max: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const at = clamp(start + ((i + 0.5) / n) * length - 0.5, 0, max - 1);
+      const low = Math.min(Math.floor(at), Math.max(0, max - 2));
+      return [low, Math.min(low + 1, max - 1), at - low] as const;
+    });
+  const columns = line(w, box.x, box.w, src.w);
+  const rows = line(h, box.y, box.h, src.h);
+  for (let y = 0; y < h; y++) {
+    const [top, bottom, down] = rows[y];
+    for (let x = 0; x < w; x++) {
+      const [left, right, across] = columns[x];
+      const a = src.data[top * src.w + left] * (1 - across) + src.data[top * src.w + right] * across;
+      const b = src.data[bottom * src.w + left] * (1 - across) + src.data[bottom * src.w + right] * across;
+      data[y * w + x] = a * (1 - down) + b * down;
+    }
+  }
+  return { w, h, data };
+}
+
+const spread = (values: Float32Array) => {
+  let square = 0;
+  for (const v of values) square += v * v;
+  return Math.sqrt(square / values.length);
+};
+
 /**
- * Guesses height from brightness, from 0 to 1. Broad light and shadow is left out, because it comes
- * from the sun and not from the surface.
+ * Guesses height from 0 to 1. Without `seen` it comes from brightness, and broad light and shadow is
+ * left out, because that comes from the sun and not from the surface. With `seen` the shapes come
+ * from there and only the grain comes from brightness.
  */
-export function heightOf(tex: Tex, relief: Relief, wrap: Wrap): Float32Array {
+export function heightOf(tex: Tex, relief: Relief, wrap: Wrap, seen: Depth | null = null): Float32Array {
   const { w, h, data } = tex;
   const size = Math.sqrt(w * h);
   const light = new Float32Array(w * h);
@@ -91,25 +131,35 @@ export function heightOf(tex: Tex, relief: Relief, wrap: Wrap): Float32Array {
   }
   const clean = soften(light, w, h, size * 0.0015, wrap);
   const shapes = soften(light, w, h, size * 0.012, wrap);
-  const broad = soften(light, w, h, size * 0.08, wrap);
   const out = new Float32Array(w * h);
-  let square = 0;
+  if (seen) {
+    // The model leaves a fine weave behind, and a tilt over the whole texture that is not relief.
+    const all = { x: 0, y: 0, w: seen.w, h: seen.h };
+    const form = soften(resample(seen, all, w, h).data, w, h, size * 0.004, wrap);
+    const lean = soften(form, w, h, size * 0.12, wrap);
+    for (let i = 0; i < out.length; i++) out[i] = form[i] - lean[i];
+    const strength = 0.8 / Math.max(1e-4, spread(out));
+    for (let i = 0; i < out.length; i++) {
+      out[i] = 0.5 + 0.5 * Math.tanh(out[i] * strength + (clean[i] - shapes[i]) * relief.detail * 4);
+    }
+    return out;
+  }
+  const broad = soften(light, w, h, size * 0.08, wrap);
   for (let i = 0; i < out.length; i++) {
     out[i] = shapes[i] - broad[i] + (clean[i] - shapes[i]) * relief.detail * 1.6;
-    square += out[i] ** 2;
   }
   // Faint photos get as much relief as strong ones, but plain noise does not turn into gravel.
-  const gain = 0.8 / Math.max(0.03, Math.sqrt(square / out.length));
+  const gain = 0.8 / Math.max(0.03, spread(out));
   const sign = relief.dark ? -1 : 1;
   for (let i = 0; i < out.length; i++) out[i] = 0.5 + 0.5 * Math.tanh(out[i] * gain * sign);
   return out;
 }
 
 /** Normal, roughness, ambient occlusion and height maps for one texture. */
-export function reliefMaps(tex: Tex, relief: Relief, wrap: Wrap): Maps {
+export function reliefMaps(tex: Tex, relief: Relief, wrap: Wrap, seen: Depth | null = null): Maps {
   const { w, h } = tex;
   const size = Math.sqrt(w * h);
-  const height = heightOf(tex, relief, wrap);
+  const height = heightOf(tex, relief, wrap, seen);
   const near = soften(height, w, h, size * 0.008, wrap);
   const far = soften(height, w, h, size * 0.03, wrap);
   const make = (): Rgba => ({ w, h, data: new Uint8ClampedArray(w * h * 4) });

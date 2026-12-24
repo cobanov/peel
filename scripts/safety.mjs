@@ -1,6 +1,8 @@
 // Situations that used to lose work, hang the app or write broken files:
 //   pnpm build && node scripts/safety.mjs
+// With MODEL=path/to/model_quantized.onnx the depth model is tried too.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { browser, finish, gltf, hands, open, problems } from "./browser.mjs";
 
@@ -141,6 +143,49 @@ await check("a project from before relief opens the way it was left", async () =
   assert.equal((await save("File", "Export selected textures")).name, "texture-1.png");
 });
 
+/** Turns relief on and asks for the depth model, which the test answers itself. */
+async function shapes(answer) {
+  const context = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true });
+  await context.route("https://huggingface.co/**", answer);
+  const s = await start(context);
+  await s.cut([341, 634], [580, 776]);
+  await s.page.getByLabel("Give it depth").click();
+  await s.page.getByRole("button", { name: "Shapes (AI)" }).click();
+  return s;
+}
+
+await check("relief still works when the depth model cannot be downloaded", async () => {
+  const { page, save } = await shapes((route) => route.abort());
+  await page.locator("#toast.on", { hasText: "could not be downloaded" }).waitFor();
+  const files = unzipSync((await save("File", "Export selected textures")).data);
+  assert.equal(Object.keys(files).length, 5);
+});
+
+if (process.env.MODEL) {
+  await check("an export waits for the depth model, and is not the brightness one", async () => {
+    const body = readFileSync(process.env.MODEL);
+    const { page, save, rest } = await shapes(async (route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.fulfill({ body, headers: { "access-control-allow-origin": "*" } });
+    });
+    const height = async () => Buffer.from(unzipSync((await save("File", "Export selected textures")).data)["texture-1_height.png"]);
+    const seen = await height();
+    await page.getByRole("button", { name: "Brightness", exact: true }).click();
+    await rest();
+    assert.notDeepEqual(seen, await height());
+  });
+}
+
+await check("a Draco-compressed model opens", async () => {
+  const { upload, save } = await start();
+  const buffer = readFileSync(new URL("./files/draco-box.glb", import.meta.url));
+  await upload("Open model", { name: "box.glb", mimeType: "model/gltf-binary", buffer });
+  const back = gltf((await save("File", "Export model")).data);
+  assert.deepEqual(back.nodes.map((n) => n.name).filter((n) => n === "Box"), ["Box"]);
+  // 12 triangles, each with corners of its own.
+  assert.equal(back.accessors[back.meshes[0].primitives[0].attributes.POSITION].count, 36);
+});
+
 await check("closing right after a change keeps it", async () => {
   const { page, p, drag, listed, rest } = await start();
   await rest(1000);
@@ -193,6 +238,17 @@ await check("a failed autosave says so", async () => {
   });
   await cut([341, 634], [580, 776]);
   assert.match(await toast(), /could not keep your work/);
+});
+
+await check("storage that never answers does not hold everything up", async () => {
+  const context = await browser.newContext({ viewport: { width: 1500, height: 900 }, acceptDownloads: true });
+  await context.addInitScript(() => {
+    IDBFactory.prototype.open = () => ({});
+  });
+  const { cut, count, toast } = await start(context);
+  assert.match(await toast(), /does not keep your work/);
+  await cut([341, 634], [580, 776]);
+  assert.equal(await count(), 1);
 });
 
 await check("a second tab does not overwrite the first", async () => {
@@ -267,7 +323,7 @@ await check("a rigged model keeps its bones and animation", async () => {
   assert.equal(back.animations[0].name, "wave");
 });
 
-// Two errors are caused on purpose above; anything else is a real problem.
-const expected = /could not be decoded|overlap on the atlas/;
+// Some errors are caused on purpose above; anything else is a real problem.
+const expected = /could not be decoded|overlap on the atlas|Depth model|net::ERR_FAILED/;
 problems.splice(0, problems.length, ...problems.filter((p) => !expected.test(p)));
 await finish();

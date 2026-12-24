@@ -546,9 +546,16 @@ async function loadFile(id: string | undefined, name = "model.glb"): Promise<THR
     } else {
       const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
       const { MeshoptDecoder } = await import("three/examples/jsm/libs/meshopt_decoder.module.js");
-      const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
-      object = gltf.scene;
-      object.animations = gltf.animations;
+      const { DRACOLoader } = await import("three/examples/jsm/loaders/DRACOLoader.js");
+      const draco = new DRACOLoader();
+      try {
+        const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setDRACOLoader(draco);
+        const gltf = await loader.loadAsync(url);
+        object = gltf.scene;
+        object.animations = gltf.animations;
+      } finally {
+        draco.dispose();
+      }
     }
     let meshes = 0;
     object.traverse((o) => {
