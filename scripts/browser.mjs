@@ -23,7 +23,8 @@ export async function open(context) {
   page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
   await page.goto(url);
-  await page.getByText("Drop a photo here").waitFor();
+  // Hidden already when the last session is back, so do not wait to see it.
+  await page.getByText("Drop a photo here").waitFor({ state: "attached" });
   return page;
 }
 
