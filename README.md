@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/demo.webp" alt="A piece of brick wall is cut out of a photo, made seamless and put on a 3D house, followed by windows, a roof and grass" width="820">
+  <img src="docs/demo.webp" alt="A piece of brick wall is cut out of a photo, made seamless and put on a 3D house, followed by windows, a roof and grass. Then relief is turned on and the light goes round the house" width="820">
 </p>
 
 <p align="center">
@@ -36,6 +36,8 @@ docker run -p 8080:8080 ghcr.io/cobanov/peel
 - **Curves too.** Add points to an edge and bend it, for arches, pipes and columns.
 - **Seams that hold up.** *Stitch* finds where the pattern really repeats and joins the
   sides along the least visible cut. *Stamp* covers the border with matching patches.
+- **Depth from the photo.** Turn on *Relief* and the texture gets normal, roughness,
+  ambient occlusion and height maps, so bricks stand out and mortar sinks in.
 - **An atlas as you go.** Everything you cut is packed, padded and ready to export.
 - **Straight onto the model.** Open a GLB, OBJ or FBX and click the surfaces. Bones,
   animation and the materials you did not touch stay as they were.
@@ -49,9 +51,11 @@ docker run -p 8080:8080 ghcr.io/cobanov/peel
    shapes, click the four corners with **Cut by corners** (`C`).
 3. Pick **Stitch** for bricks, planks and tiles, or **Stamp** for plaster, rust and
    grass. The preview repeats the texture so a bad seam has nowhere to hide.
-4. Choose **Paint model** (`G`) and click the surfaces to cover, or drag a texture
+4. For bumps that catch the light, turn on **Give it depth** under Relief. `L` turns the
+   light around the model so you can judge them.
+5. Choose **Paint model** (`G`) and click the surfaces to cover, or drag a texture
    from the list onto them. Later changes to the texture show up on the model.
-5. Export from the File menu.
+6. Export from the File menu.
 
 `1`, `2` and `3` put the photo, the atlas or the model on the large stage. `?` lists
 the other shortcuts.
@@ -60,9 +64,9 @@ the other shortcuts.
 | --- | --- |
 | Photos | Anything the browser can show: JPEG, PNG, WebP, AVIF |
 | Models | GLB, OBJ, FBX, and glTF with everything in one file |
-| Textures | PNG, one by one or all at once |
-| Atlas | PNG and a JSON file with every position |
-| Painted model | GLB with the textures inside |
+| Textures | PNG, one by one or all at once, with `_normal`, `_roughness`, `_ao` and `_height` next to those with relief |
+| Atlas | PNG and a JSON file with every position, plus the same maps when relief is used |
+| Painted model | GLB with the textures and maps inside |
 | Project | `.peel`, one file with the photos and the model |
 
 Work is also kept in the browser as you go, and is there again after a reload.
@@ -85,7 +89,7 @@ docker compose up -d
 docker compose pull && docker compose up -d   # upgrade
 ```
 
-**Any static host.** Unzip `peel-v1.0.0.zip` from the [latest release][latest] into a
+**Any static host.** Unzip `peel-v1.1.0.zip` from the [latest release][latest] into a
 folder that a web server can see. Paths are relative, so a subfolder works too.
 
 Put it behind HTTPS if more than one tab matters to you. Only one tab at a time keeps
@@ -116,6 +120,7 @@ and no DOM, running in a worker so the page stays responsive.
 | `stitch.ts` | Minimum-error cut between overlapping sides, blended in two frequency bands |
 | `stamp.ts` | Patches picked and nudged to match their surroundings |
 | `light.ts` | Flattens shading, matches colour between sides |
+| `relief.ts` | Normal, roughness, occlusion and height maps from brightness |
 | `pack.ts` | MaxRects packing |
 | `surfaces.ts` | Splits a mesh into the surfaces a person would point at |
 | `cover.ts` | Texture coordinates that keep a texture upright and unstretched |
@@ -123,13 +128,15 @@ and no DOM, running in a worker so the page stays responsive.
 `src/views` holds the panels, `src/tools.ts` the tools and `src/doc.ts` the document
 and its undo history. The core tests flatten a photo of a known wall and compare it
 with the original. The browser checks go from photo to exported model with a real mouse,
-then through eleven situations that could lose work or write a broken file.
+then through thirteen situations that could lose work or write a broken file.
 
-Pushing a tag such as `v1.0.0` publishes the zip and the image.
+Pushing a tag such as `v1.1.0` publishes the zip and the image.
 
 ## Limits
 
 - Proportions assume an uncropped photo. For a cropped one, type the size in yourself.
+- Relief is read from brightness, not measured. Dark paint can look like a dent, so it
+  is off until you turn it on. Normal maps are OpenGL style (green up), as glTF wants.
 - Painted surfaces get new texture coordinates. The rest of the model keeps its own.
 - Draco-compressed GLB files do not open yet.
 - Only tested in Chrome so far. Reports from Safari and Firefox are welcome.

@@ -1,8 +1,9 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { overlaps } from "./core/pack";
+import { DEFAULT_RELIEF, turnNormals } from "./core/relief";
 import { DEFAULT_SEAM } from "./core/render";
-import { emptyDoc, placedSize, store, uid, type Doc } from "./doc";
-import { settled, surface } from "./engine";
+import { emptyDoc, placedSize, store, uid, type Doc, type Rip } from "./doc";
+import { settled, surface, type Layer, type Surface } from "./engine";
 import { bitmaps, blobs, decodePhoto } from "./files";
 import { toast } from "./ui";
 import { boxOf, drawPlaced, sheet } from "./views/atlas";
@@ -43,71 +44,126 @@ export async function addModel(blob: Blob, name: string): Promise<void> {
   store.commit();
 }
 
-/** One PNG per texture. A single one is saved as is, several go into a zip. */
+/** One channel of a picture as shades of grey. */
+function channel(src: HTMLCanvasElement, index: number): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = src.width;
+  canvas.height = src.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("The image is too large to export.");
+  ctx.drawImage(src, 0, 0);
+  const image = ctx.getImageData(0, 0, src.width, src.height);
+  for (let i = 0; i < image.data.length; i += 4) image.data.fill(image.data[i + index], i, i + 3);
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+/** The maps as files, one per map, because every engine packs them in its own way. */
+async function mapFiles(name: string, maps: NonNullable<Surface["maps"]>): Promise<Record<string, Uint8Array>> {
+  const file = async (canvas: HTMLCanvasElement) => bytes(await png(canvas));
+  return {
+    [`${name}_normal.png`]: await file(maps.normal),
+    [`${name}_roughness.png`]: await file(channel(maps.orm, 1)),
+    [`${name}_ao.png`]: await file(channel(maps.orm, 0)),
+    [`${name}_height.png`]: await file(maps.height),
+  };
+}
+
+/** One PNG per texture, plus one per map. A single file is saved as is, several go into a zip. */
 export async function exportTextures(ids: string[]): Promise<void> {
   await settled();
   const files: Record<string, Uint8Array> = {};
-  let last: Blob | null = null;
-  let lastName = "";
+  let name = "";
   for (const id of ids) {
     const rip = store.rip(id);
     const s = surface(id);
     if (!rip || !s) continue;
-    let name = safe(rip.name);
+    name = safe(rip.name);
     for (let n = 2; files[`${name}.png`]; n++) name = `${safe(rip.name)}-${n}`;
-    last = await png(s.canvas);
-    lastName = `${name}.png`;
-    files[lastName] = await bytes(last);
+    files[`${name}.png`] = await bytes(await png(s.canvas));
+    if (s.maps) Object.assign(files, await mapFiles(name, s.maps));
   }
-  const count = Object.keys(files).length;
-  if (!count || !last) return;
-  if (count === 1) download(last, lastName);
-  else download(new Blob([zipSync(files, { level: 0 }) as BlobPart], { type: "application/zip" }), "textures.zip");
+  const all = Object.entries(files);
+  if (!all.length) return;
+  if (all.length === 1) download(new Blob([all[0][1] as BlobPart], { type: "image/png" }), all[0][0]);
+  else {
+    const zip = new Blob([zipSync(files, { level: 0 }) as BlobPart], { type: "application/zip" });
+    download(zip, ids.length === 1 ? `${name}.zip` : "textures.zip");
+  }
 }
 
-/**
- * The atlas as a PNG plus a JSON file with every texture's place in it. Edge pixels are repeated
- * into the padding so neighbours do not bleed in when the engine shrinks the texture.
- */
-async function renderAtlas(): Promise<{ canvas: HTMLCanvasElement; map: object }> {
-  const all = store.doc.rips;
-  for (const [i, a] of all.entries()) {
-    const b = all.slice(i + 1).find((other) => overlaps(boxOf(a), boxOf(other)));
-    if (b) throw new Error(`${a.name} and ${b.name} overlap on the atlas. Press Pack, then export again.`);
-  }
-  await settled();
-  const s = sheet();
+/** What stands in for a texture without relief, and for the gaps: flat, matt and open to the light. */
+const PLAIN: Record<Layer, string> = { color: "transparent", normal: "#8080ff", orm: "#ffeb00", height: "#808080" };
+
+function blank(w: number, h: number, layer: Layer) {
   const canvas = document.createElement("canvas");
-  canvas.width = s.w;
-  canvas.height = s.h;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("The atlas is too large for this browser.");
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = PLAIN[layer];
+  ctx.fillRect(0, 0, w, h);
+  return { canvas, ctx };
+}
+
+/** One texture the way it lies on the atlas, repeated and turned. */
+function placed(r: Rip, layer: Layer): HTMLCanvasElement {
+  const { w, h } = placedSize(r);
+  const { canvas, ctx } = blank(w, h, layer);
+  ctx.imageSmoothingEnabled = true;
+  drawPlaced(ctx, r, 0, 0, 1, layer);
+  if (layer === "normal" && r.place.rot % 4) {
+    const image = ctx.getImageData(0, 0, w, h);
+    turnNormals(image.data, r.place.rot);
+    ctx.putImageData(image, 0, 0);
+  }
+  return canvas;
+}
+
+/** Edge pixels are repeated into the padding so neighbours do not bleed in when the engine shrinks the atlas. */
+function renderAtlas(layer: Layer): HTMLCanvasElement {
+  const s = sheet();
+  const { canvas, ctx } = blank(s.w, s.h, layer);
   const pad = store.doc.settings.padding;
-  const { rips } = store.doc;
-  for (const r of rips) {
-    const { w, h } = placedSize(r);
-    const x = r.place.x - s.x;
-    const y = r.place.y - s.y;
-    const one = document.createElement("canvas");
-    one.width = w;
-    one.height = h;
-    const c = one.getContext("2d");
-    if (!c) continue;
-    drawPlaced(c, r, 0, 0, 1);
-    ctx.imageSmoothingEnabled = false;
-    if (pad) {
-      for (const [ox, sx, sw] of [[-pad, 0, 1], [0, 0, w], [w, w - 1, 1]]) {
-        for (const [oy, sy, sh] of [[-pad, 0, 1], [0, 0, h], [h, h - 1, 1]]) {
-          if (sw === w && sh === h && ox === 0 && oy === 0) continue;
-          ctx.drawImage(one, sx, sy, sw, sh, x + ox, y + oy, ox === 0 ? w : pad, oy === 0 ? h : pad);
-        }
+  const pieces = store.doc.rips.map((r) => ({ one: placed(r, layer), x: r.place.x - s.x, y: r.place.y - s.y }));
+  for (const { one, x, y } of pad ? pieces : []) {
+    const { width: w, height: h } = one;
+    for (const [ox, sx, sw] of [[-pad, 0, 1], [0, 0, w], [w, w - 1, 1]]) {
+      for (const [oy, sy, sh] of [[-pad, 0, 1], [0, 0, h], [h, h - 1, 1]]) {
+        if (sw === w && sh === h && ox === 0 && oy === 0) continue;
+        ctx.drawImage(one, sx, sy, sw, sh, x + ox, y + oy, ox === 0 ? w : pad, oy === 0 ? h : pad);
       }
     }
   }
   // Textures last, so one texture's padding never covers its neighbour.
-  for (const r of rips) drawPlaced(ctx, r, r.place.x - s.x, r.place.y - s.y, 1);
+  for (const { one, x, y } of pieces) {
+    ctx.clearRect(x, y, one.width, one.height);
+    ctx.drawImage(one, x, y);
+  }
+  return canvas;
+}
+
+/** The atlas as a PNG, the same for every map in use, and a JSON file with each texture's place. */
+export async function exportAtlas(): Promise<void> {
+  const { rips } = store.doc;
+  for (const [i, a] of rips.entries()) {
+    const b = rips.slice(i + 1).find((other) => overlaps(boxOf(a), boxOf(other)));
+    if (b) throw new Error(`${a.name} and ${b.name} overlap on the atlas. Press Pack, then export again.`);
+  }
+  await settled();
+  const s = sheet();
+  const relief = rips.some((r) => surface(r.id)?.maps);
+  const maps = relief
+    ? await mapFiles("atlas", {
+        normal: renderAtlas("normal"),
+        orm: renderAtlas("orm"),
+        height: renderAtlas("height"),
+      })
+    : {};
   const map = {
     image: "atlas.png",
+    maps: Object.keys(maps),
     width: s.w,
     height: s.h,
     textures: rips.map((r) => {
@@ -124,13 +180,9 @@ async function renderAtlas(): Promise<{ canvas: HTMLCanvasElement; map: object }
       };
     }),
   };
-  return { canvas, map };
-}
-
-export async function exportAtlas(): Promise<void> {
-  const { canvas, map } = await renderAtlas();
   const files = {
-    "atlas.png": await bytes(await png(canvas)),
+    "atlas.png": await bytes(await png(renderAtlas("color"))),
+    ...maps,
     "atlas.json": strToU8(JSON.stringify(map, null, 2)),
   };
   download(new Blob([zipSync(files, { level: 0 }) as BlobPart], { type: "application/zip" }), "atlas.zip");
@@ -183,7 +235,12 @@ async function adoptDoc(doc: Doc, read: (id: string) => Blob | undefined): Promi
   full.photos = full.photos.filter((p) => opened.has(p.id));
   full.rips = full.rips
     .filter((r) => opened.has(r.photo))
-    .map((r) => ({ ...r, seam: { ...DEFAULT_SEAM, ...r.seam } }));
+    .map((r) => ({
+      ...r,
+      seam: { ...DEFAULT_SEAM, ...r.seam },
+      // Projects from before 1.1 have none, and should look the way they were left.
+      relief: { ...DEFAULT_RELIEF, ...(r.relief ?? { on: false }) },
+    }));
   // All at once, right before the document that needs them.
   for (const id of fileIds(full)) {
     const blob = read(id);

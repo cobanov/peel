@@ -17,6 +17,7 @@ import { coverUv, type Cover, type CoveredMesh } from "../src/core/cover";
 import { buildMips, createTex, random, type Rgba, type Tex } from "../src/core/image";
 import { flattenLight } from "../src/core/light";
 import { pack } from "../src/core/pack";
+import { DEFAULT_RELIEF, reliefMaps, turnNormals, type Relief } from "../src/core/relief";
 import { DEFAULT_SEAM, renderRip, type Seam } from "../src/core/render";
 import { findSurfaces } from "../src/core/surfaces";
 
@@ -322,6 +323,75 @@ describe("light", () => {
     const flat = flattenLight(t, 1);
     expect(side(t, 118) / side(t, 10)).toBeGreaterThan(2);
     expect(side(flat, 118) / side(flat, 10)).toBeLessThan(1.35);
+  });
+});
+
+describe("relief", () => {
+  const S = 96;
+  const relief: Relief = { ...DEFAULT_RELIEF, on: true };
+  const around = { x: true, y: true };
+  const grey = (shade: (x: number, y: number) => number): Tex => {
+    const tex = createTex(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) tex.data.fill(shade(x, y), (y * S + x) * 3, (y * S + x) * 3 + 3);
+    return tex;
+  };
+  /** A pale disc, off centre so turns and shifts cannot cancel out. */
+  const disc = (cx: number, cy: number) => grey((x, y) => (Math.hypot(x - cx, y - cy) < 14 ? 200 : 60));
+  const at = (img: Rgba, x: number, y: number) => [...img.data.slice((y * S + x) * 4, (y * S + x) * 4 + 3)];
+
+  it("leaves an even surface flat, matt and open to the light", () => {
+    const { normal, orm } = reliefMaps(grey(() => 120), relief, around);
+    expect(at(normal, 40, 40)).toEqual([128, 128, 255]);
+    expect(at(orm, 40, 40)[0]).toBe(255);
+    expect(at(orm, 40, 40)[2]).toBe(0);
+  });
+
+  it("points outwards on every side of something that sticks out, with green for up", () => {
+    const { normal, height } = reliefMaps(disc(40, 50), relief, around);
+    expect(at(height, 40, 50)[0]).toBeGreaterThan(at(height, 80, 10)[0]);
+    expect(at(normal, 26, 50)[0]).toBeLessThan(100);
+    expect(at(normal, 54, 50)[0]).toBeGreaterThan(155);
+    expect(at(normal, 40, 36)[1]).toBeGreaterThan(155);
+    expect(at(normal, 40, 64)[1]).toBeLessThan(100);
+  });
+
+  it("swaps in and out when the dark parts stick out", () => {
+    const { normal } = reliefMaps(disc(40, 50), { ...relief, dark: true }, around);
+    expect(at(normal, 26, 50)[0]).toBeGreaterThan(155);
+    expect(at(normal, 40, 36)[1]).toBeLessThan(100);
+  });
+
+  it("takes broad light for light, not for a slope", () => {
+    const { normal } = reliefMaps(grey((x) => 60 + x), { ...relief, depth: 0.5 }, { x: false, y: false });
+    expect(Math.abs(at(normal, 48, 48)[0] - 128)).toBeLessThan(12);
+  });
+
+  it("stays seamless: a texture shifted around its border gives the same maps, shifted", () => {
+    const still = reliefMaps(disc(48, 48), relief, around);
+    const wrapped = grey((x, y) => {
+      const d = (v: number) => Math.min(v, S - v);
+      return Math.hypot(d(x), d(y)) < 14 ? 200 : 60;
+    });
+    const over = reliefMaps(wrapped, relief, around);
+    for (const [x, y] of [[0, 13], [13, 0], [83, 0], [0, 83], [90, 90]]) {
+      const inside = at(still.normal, (x + 48) % S, (y + 48) % S);
+      at(over.normal, x, y).forEach((v, i) => expect(Math.abs(v - inside[i])).toBeLessThanOrEqual(1));
+    }
+  });
+
+  it("turns directions along with the picture on the atlas", () => {
+    const straight = disc(40, 50);
+    const turned = grey((x, y) => straight.data[((S - 1 - x) * S + y) * 3]);
+    const { normal } = reliefMaps(straight, relief, around);
+    const picture: Rgba = { w: S, h: S, data: new Uint8ClampedArray(S * S * 4) };
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      for (let k = 0; k < 4; k++) picture.data[(y * S + x) * 4 + k] = normal.data[((S - 1 - x) * S + y) * 4 + k];
+    }
+    turnNormals(picture.data, 1);
+    const direct = reliefMaps(turned, relief, around).normal;
+    let worst = 0;
+    for (let i = 0; i < picture.data.length; i++) worst = Math.max(worst, Math.abs(picture.data[i] - direct.data[i]));
+    expect(worst).toBeLessThanOrEqual(1);
   });
 });
 

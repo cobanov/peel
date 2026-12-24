@@ -1,6 +1,6 @@
 import { pack, type Box } from "../core/pack";
 import { COLORS, placedSize, store, type Rip } from "../doc";
-import { onRender, surface } from "../engine";
+import { layerOf, onRender, surface, type Layer } from "../engine";
 import { Viewport, type Drag, type Point } from "../viewport";
 
 export const boxOf = (r: Rip): Box => ({ x: r.place.x, y: r.place.y, ...placedSize(r) });
@@ -23,21 +23,29 @@ export function sheet(): Box {
 }
 
 /** Draws a texture into its box, repeated and turned as placed. */
-export function drawPlaced(ctx: CanvasRenderingContext2D, r: Rip, x: number, y: number, k: number): void {
+export function drawPlaced(
+  ctx: CanvasRenderingContext2D,
+  r: Rip,
+  x: number,
+  y: number,
+  k: number,
+  layer: Layer = "color",
+): void {
   const s = surface(r.id);
-  if (!s) return;
+  const source = s && layerOf(s, layer);
+  if (!source) return;
   const { w, h } = placedSize(r);
   const turned = r.place.rot % 2 === 1;
   const lw = (turned ? h : w) * k;
   const lh = (turned ? w : h) * k;
-  const pattern = ctx.createPattern(s.canvas, "repeat");
+  const pattern = ctx.createPattern(source, "repeat");
   if (!pattern) return;
   ctx.save();
   ctx.translate(x + (w * k) / 2, y + (h * k) / 2);
   ctx.rotate((r.place.rot * Math.PI) / 2);
   ctx.translate(-lw / 2, -lh / 2);
   pattern.setTransform(
-    new DOMMatrix().scale((r.w * k) / s.canvas.width, (r.h * k) / s.canvas.height),
+    new DOMMatrix().scale((r.w * k) / source.width, (r.h * k) / source.height),
   );
   ctx.fillStyle = pattern;
   ctx.fillRect(0, 0, lw, lh);
